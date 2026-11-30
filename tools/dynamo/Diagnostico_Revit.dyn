@@ -1,0 +1,89 @@
+{
+  "Uuid": "13a185ee-b9fc-4d34-bf8a-c1b90de9a432",
+  "IsCustomNode": false,
+  "Description": "Revit performance diagnostic",
+  "Name": "Diagnostico Revit",
+  "ElementResolver": {
+    "ResolutionMap": {}
+  },
+  "Inputs": [],
+  "Outputs": [],
+  "Nodes": [
+    {
+      "ConcreteType": "PythonNodeModels.PythonNode, PythonNodeModels",
+      "Code": "# Revit performance diagnostic - read-only, changes nothing in the model.\n# Run inside Dynamo (Python Script node, CPython3 / PythonNet3 engine).\n# Writes  Diagnostico_<project name>.txt  to the Desktop.\nimport clr\nclr.AddReference('RevitServices')\nfrom RevitServices.Persistence import DocumentManager\nclr.AddReference('RevitAPI')\nfrom Autodesk.Revit.DB import *\nimport System\nimport os, collections, math, time\n\ndoc = DocumentManager.Instance.CurrentDBDocument\nt0 = time.time()\nL = []\ndef out(s=''):\n    L.append(str(s))\n\ndef fec():\n    return FilteredElementCollector(doc)\n\ndef safe(fn, default='n/a'):\n    try:\n        return fn()\n    except Exception as ex:\n        return default\n\nout('REVIT DIAGNOSTIC - ' + doc.Title)\nout('Path: ' + str(doc.PathName))\nout('=' * 70)\n\n# ---------- general counts ----------\nout('')\nout('[GENERAL]')\nout('Total elements (instances): %s' % safe(lambda: fec().WhereElementIsNotElementType().GetElementCount()))\nout('Total element types:        %s' % safe(lambda: fec().WhereElementIsElementType().GetElementCount()))\nviews = [v for v in fec().OfClass(View) if not v.IsTemplate]\nout('Views: %d  (templates: %d)' % (len(views), sum(1 for v in fec().OfClass(View) if v.IsTemplate)))\nout('Sheets: %s' % fec().OfClass(ViewSheet).GetElementCount())\nout('3D views: %d' % sum(1 for v in views if isinstance(v, View3D)))\nout('Views in Realistic style: %d' % sum(1 for v in views if safe(lambda: v.DisplayStyle == DisplayStyle.Realistic, False)))\nout('Rooms: %s' % fec().OfCategory(BuiltInCategory.OST_Rooms).WhereElementIsNotElementType().GetElementCount())\nout('Levels: %s' % fec().OfClass(Level).GetElementCount())\nout('Materials: %s' % fec().OfClass(Material).GetElementCount())\nout('Appearance assets: %s' % fec().OfClass(AppearanceAssetElement).GetElementCount())\nout('Model groups/detail groups (types): %s, (instances): %s' % (fec().OfClass(GroupType).GetElementCount(), fec().OfClass(Group).GetElementCount()))\nout('Design options: %s' % fec().OfClass(DesignOption).GetElementCount())\nout('Lines (model+detail): %s' % fec().OfClass(CurveElement).GetElementCount())\nout('Filled regions: %s' % fec().OfClass(FilledRegion).GetElementCount())\nout('Text notes: %s' % fec().OfClass(TextNote).GetElementCount())\nout('Dimensions: %s' % fec().OfClass(Dimension).GetElementCount())\nout('Raster image types: %s, placed images: %s' % (fec().OfClass(ImageType).GetElementCount(), safe(lambda: fec().OfClass(ImageInstance).GetElementCount())))\nout('Point clouds: %s' % fec().OfClass(PointCloudInstance).GetElementCount())\nout('Revit links: %s' % fec().OfClass(RevitLinkInstance).GetElementCount())\nout('DirectShapes (imported meshes): %s' % fec().OfClass(DirectShape).GetElementCount())\nout('Purgeable (unused) elements: %s' % safe(lambda: doc.GetUnusedElements(System.Collections.Generic.HashSet[ElementId]()).Count))\n\n# ---------- warnings ----------\nout('')\nout('[WARNINGS]')\nwarns = list(doc.GetWarnings())\nout('Total warnings: %d' % len(warns))\nwc = collections.Counter(w.GetDescriptionText() for w in warns)\nfor txt, n in wc.most_common(15):\n    out('  %5d  %s' % (n, txt[:120]))\n\n# ---------- geometry complexity helpers ----------\nopt = Options()\nopt.DetailLevel = ViewDetailLevel.Fine\nopt.IncludeNonVisibleObjects = False\n\ndef count_geom(geo, depth=0):\n    faces = tris = curves = 0\n    if geo is None or depth > 8:\n        return 0, 0, 0\n    for g in geo:\n        try:\n            if isinstance(g, Solid):\n                faces += g.Faces.Size\n            elif isinstance(g, Mesh):\n                tris += g.NumTriangles\n            elif isinstance(g, GeometryInstance):\n                f, t, c = count_geom(g.GetSymbolGeometry(), depth + 1)\n                faces += f; tris += t; curves += c\n            elif isinstance(g, (Curve, PolyLine)):\n                curves += 1\n        except Exception:\n            pass\n    return faces, tris, curves\n\n# ---------- CAD imports ----------\nout('')\nout('[CAD IMPORTS / LINKS (DWG, SKP, etc.)]')\nimps = list(fec().OfClass(ImportInstance))\nout('Count: %d' % len(imps))\nfor i in imps:\n    tname = safe(lambda: doc.GetElement(i.GetTypeId()).get_Parameter(BuiltInParameter.SYMBOL_NAME_PARAM).AsString(), '?')\n    if tname in (None, '?'):\n        tname = safe(lambda: i.Category.Name, '?')\n    f, t, c = count_geom(i.get_Geometry(opt))\n    vs = 'view-specific' if i.ViewSpecific else 'model (3D)'\n    out('  id %s | %s | %s | %s | curves=%d faces=%d mesh-tris=%d' % (i.Id, tname, 'LINKED' if i.IsLinked else 'IMPORTED', vs, c, f, t))\n\n# ---------- families ----------\nout('')\nout('[FAMILIES]')\nfams = list(fec().OfClass(Family))\ninplace = [f for f in fams if f.IsInPlace]\nout('Loaded families: %d   In-place families: %d' % (len(fams), len(inplace)))\nfor f in inplace[:30]:\n    out('  in-place: %s (%s)' % (f.Name, safe(lambda: f.FamilyCategory.Name, '?')))\n\ninsts = list(fec().OfClass(FamilyInstance))\nout('Family instances placed: %d' % len(insts))\nby_sym = collections.OrderedDict()\nfor fi in insts:\n    try:\n        sid = fi.Symbol.Id\n    except Exception:\n        continue\n    if sid not in by_sym:\n        by_sym[sid] = [fi, 0]\n    by_sym[sid][1] += 1\n\nrows = []\nfor sid, (fi, n) in by_sym.items():\n    f, t, c = count_geom(fi.get_Geometry(opt))\n    fam = safe(lambda: fi.Symbol.Family.Name, '?')\n    typ = safe(lambda: fi.Symbol.get_Parameter(BuiltInParameter.SYMBOL_NAME_PARAM).AsString(), '?')\n    cat = safe(lambda: fi.Category.Name, '?')\n    per = f + t\n    rows.append((per * n, per, n, f, t, fam, typ, cat))\nrows.sort(key=lambda r: -r[0])\ntotal_weight = sum(r[0] for r in rows) or 1\nout('Total geometry weight (faces + mesh triangles, all instances): %d' % total_weight)\nout('Heaviest family types (weight = complexity x instances):')\nout('  %10s %8s %5s %6s  %s' % ('weight', 'per-inst', 'qty', '%tot', 'family : type [category]'))\nfor r in rows[:30]:\n    out('  %10d %8d %5d %5.1f%%  %s : %s [%s]' % (r[0], r[1], r[2], 100.0 * r[0] / total_weight, r[5], r[6], r[7]))\n\n# DirectShapes complexity\nds = list(fec().OfClass(DirectShape))\nif ds:\n    dsw = []\n    for d in ds:\n        f, t, c = count_geom(d.get_Geometry(opt))\n        dsw.append((f + t, d.Id, safe(lambda: d.Category.Name, '?')))\n    dsw.sort(key=lambda r: -r[0])\n    out('DirectShape total weight: %d' % sum(r[0] for r in dsw))\n    for w, i, c in dsw[:10]:\n        out('  %8d  id %s [%s]' % (w, i, c))\n\n# ---------- model extents / far-away elements ----------\nout('')\nout('[ELEMENTS FAR FROM ORIGIN]  (Revit gets slow/glitchy past ~20 miles / 32 km)')\nfar = []\nfor e in fec().WhereElementIsNotElementType():\n    try:\n        if e.Category is None or e.Category.CategoryType != CategoryType.Model:\n            continue\n        bb = e.get_BoundingBox(None)\n        if bb is None:\n            continue\n        d = max(abs(bb.Min.X), abs(bb.Min.Y), abs(bb.Min.Z), abs(bb.Max.X), abs(bb.Max.Y), abs(bb.Max.Z))\n        far.append((d * 0.3048, e.Id, e.Category.Name))\n    except Exception:\n        pass\nfar.sort(key=lambda r: -r[0])\nout('Farthest model elements (meters from internal origin):')\nfor d, i, c in far[:10]:\n    out('  %12.1f m  id %s [%s]' % (d, i, c))\nout('Elements beyond 1 km: %d' % sum(1 for r in far if r[0] > 1000))\n\nout('')\nout('Finished in %.1f s' % (time.time() - t0))\n\ntext = '\\r\\n'.join(L)\ndesk = System.Environment.GetFolderPath(System.Environment.SpecialFolder.Desktop)\nsafe_title = ''.join(ch for ch in doc.Title if ch not in '\\\\/:*?\"<>|')\npath = os.path.join(desk, 'Diagnostico_' + safe_title + '.txt')\nwith open(path, 'w', encoding='utf-8') as fh:\n    fh.write(text)\nOUT = 'Report saved to: ' + path\n",
+      "Engine": "CPython3",
+      "EngineName": "CPython3",
+      "VariableInputPorts": true,
+      "Id": "baec7bd420824463b51284a8b34b2af3",
+      "NodeType": "PythonScriptNode",
+      "Inputs": [
+        {
+          "Id": "ab23be94b2ef4586853bd7df11008f10",
+          "Name": "IN[0]",
+          "Description": "Input #0",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Outputs": [
+        {
+          "Id": "e042ace8fc3e4b6b8b337c19944aef2f",
+          "Name": "OUT",
+          "Description": "Result of the python script",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Runs an embedded Python script."
+    }
+  ],
+  "Connectors": [],
+  "Dependencies": [],
+  "NodeLibraryDependencies": [],
+  "Bindings": [],
+  "View": {
+    "Dynamo": {
+      "ScaleFactor": 1.0,
+      "HasRunWithoutCrash": true,
+      "IsVisibleInDynamoLibrary": true,
+      "Version": "3.4.0.0",
+      "RunType": "Manual",
+      "RunPeriod": "1000"
+    },
+    "Camera": {
+      "Name": "_Background Preview",
+      "EyeX": -17.0,
+      "EyeY": 24.0,
+      "EyeZ": 50.0,
+      "LookX": 12.0,
+      "LookY": -13.0,
+      "LookZ": -58.0,
+      "UpX": 0.0,
+      "UpY": 1.0,
+      "UpZ": 0.0
+    },
+    "ConnectorPins": [],
+    "NodeViews": [
+      {
+        "Id": "baec7bd420824463b51284a8b34b2af3",
+        "Name": "Diagnostico Revit",
+        "IsSetAsInput": false,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 200.0,
+        "Y": 200.0
+      }
+    ],
+    "Annotations": [],
+    "X": 0.0,
+    "Y": 0.0,
+    "Zoom": 1.0
+  }
+}

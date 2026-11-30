@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RevitAddIns>
+  <AddIn Type="Application">
+    <Name>Móveis Leves</Name>
+    <Assembly>MoveisLeves\MoveisLeves.dll</Assembly>
+    <FullClassName>MoveisLeves.App</FullClassName>
+    <ClientId>6f1c7a52-3b8e-4f6d-9a3e-2c4b8d1e7f90</ClientId>
+    <VendorId>MoveisLeves</VendorId>
+    <VendorDescription>Importa móveis do 3D Warehouse já simplificados</VendorDescription>
+  </AddIn>
+</RevitAddIns>

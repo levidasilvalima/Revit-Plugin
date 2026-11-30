@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <UseWPF>true</UseWPF>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>MoveisLeves</RootNamespace>
+    <AssemblyName>MoveisLeves</AssemblyName>
+    <PlatformTarget>x64</PlatformTarget>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <RevitDir>C:\Program Files\Autodesk\Revit 2026</RevitDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Revit 2026.0 API (.NET 8): loads in every Revit 2026 build, also the later .NET 10 ones -->
+    <PackageReference Include="Nice3point.Revit.Api.RevitAPI" Version="2026.0.*" ExcludeAssets="runtime" PrivateAssets="all" />
+    <PackageReference Include="Nice3point.Revit.Api.RevitAPIUI" Version="2026.0.*" ExcludeAssets="runtime" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\scripts\simplificar_modelo.py" Link="scripts\simplificar_modelo.py" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\scripts\dae_para_obj.py" Link="scripts\dae_para_obj.py" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="MoveisLeves.addin" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="icons\sofa16.png;icons\sofa32.png;icons\preview256.png" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>
