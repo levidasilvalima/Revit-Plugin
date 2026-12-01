@@ -1,0 +1,51 @@
+# Cria uma Release no GitHub com o zip do plugin sempre que uma tag v* é enviada.
+#   git tag v1.0.1
+#   git push origin v1.0.1
+# Também pode ser disparado à mão em Actions -> Release -> Run workflow (só gera o artefato).
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Compilar e empacotar
+        shell: pwsh
+        run: ./build.ps1
+
+      - name: Nomear o zip com a versão
+        id: zip
+        shell: pwsh
+        run: |
+          $ver = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { "dev-$($env:GITHUB_SHA.Substring(0,7))" }
+          $name = "MoveisLeves_Plugin_$ver.zip"
+          Copy-Item dist/MoveisLeves_Plugin.zip "dist/$name"
+          "name=$name" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MoveisLeves_Plugin
+          path: dist/${{ steps.zip.outputs.name }}
+
+      - name: Publicar Release
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create $env:GITHUB_REF_NAME "dist/${{ steps.zip.outputs.name }}" `
+            --title "Móveis Leves $env:GITHUB_REF_NAME" `
+            --notes "Baixe o zip, descompacte, feche o Revit 2026 e rode INSTALAR.bat."

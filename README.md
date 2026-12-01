@@ -32,6 +32,18 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 
 Gera `dist\MoveisLeves_Plugin\` e `dist\MoveisLeves_Plugin.zip`.
 
+## Release automática
+
+O workflow `.github/workflows/release.yml` compila o plugin no GitHub e publica uma Release
+com o zip sempre que uma tag `v*` é enviada:
+
+```powershell
+git tag v1.0.1
+git push origin v1.0.1
+```
+
+O zip fica em **Releases** no GitHub (`MoveisLeves_Plugin_v1.0.1.zip`).
+
 ## Instalar
 
 Descompacte o zip, feche o Revit e rode **`INSTALAR.bat`**. Ao abrir o Revit aparece a aba
